@@ -129,7 +129,7 @@ class TclBridge:
         return self.cfg.base_topic
 
     def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties):
-        if int(reason_code) != 0:
+        if not reason_code.is_success:
             log.warning("MQTT connect refused: %s", reason_code)
             return
         log.info("MQTT connected to %s:%d", self.cfg.mqtt_host, self.cfg.mqtt_port)
@@ -263,15 +263,40 @@ class TclBridge:
         """Find the soundbar. Scans by advertised name by default — the soundbar's address is a
         rotating random address that isn't reliably resolvable unless the host has bonded with it
         (same gotcha as on Android/Windows, see PROGRESS.md). An explicit TCL_DEVICE_ADDRESS
-        bypasses the scan."""
+        bypasses the scan.
+
+        StartDiscovery fails with org.bluez.Error.InProgress when another client (an open
+        bluetoothctl session, a leftover session) already has discovery running. The adapter is
+        scanning either way and BlueZ broadcasts advertisements to every subscriber, so instead of
+        failing the whole cycle we just listen passively until we spot the name."""
         if self.cfg.device_address:
             return self.cfg.device_address
         needle = self.cfg.device_name.lower()
-        return await BleakScanner.find_device_by_filter(
-            lambda d, adv: needle in (d.name or "").lower()
-            or needle in (adv.local_name or "").lower(),
-            timeout=BLE_SCAN_TIMEOUT,
-        )
+
+        scanner = BleakScanner()
+        started = False
+        try:
+            try:
+                await scanner.start()
+                started = True
+            except Exception as error:
+                if "InProgress" not in str(error):
+                    raise
+                log.info("discovery already active (another client scanning) — listening passively")
+
+            deadline = asyncio.get_event_loop().time() + BLE_SCAN_TIMEOUT
+            async for device, adv in scanner.advertisement_data():
+                if needle in (device.name or "").lower() or needle in (adv.local_name or "").lower():
+                    return device
+                if asyncio.get_event_loop().time() >= deadline:
+                    return None
+            return None
+        finally:
+            if started:
+                try:
+                    await scanner.stop()
+                except Exception:  # noqa: BLE001 - stop is best effort
+                    pass
 
     async def _send(self, client: BleakClient, attr_id: int, value: int):
         frame = build_set_command(attr_id, value)
