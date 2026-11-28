@@ -57,8 +57,16 @@ Expect to see `soundbar connected` once the soundbar is powered and advertising,
 ## Troubleshooting
 
 - **`bluetoothctl list` shows nothing** → no adapter on the host; plug in a USB dongle (or enable it in BIOS).
+- **Adapter keeps wedging** (`InProgress` errors, controller vanishing mid-scan) → cheap "Unbranded CSR clone" USB dongles are the known culprit (check `journalctl -k | grep -i CSR`); they get kernel workarounds and still flake. Use the machine's built-in adapter. A built-in adapter that shows up in `lsusb` but with no driver/interfaces in `lsusb -t` is disabled in BIOS — enable Bluetooth there and reboot.
 - **BLE permission/dbus errors in the log** → make sure the compose keeps `privileged: true` and the `/var/run/dbus` mount.
-- **`soundbar ... not advertising`** → the soundbar only advertises when powered on/idle; check it's not connected to something else (a phone running TCL Home, the Windows app — single-connection device).
+- **`soundbar ... not advertising`** → the soundbar only advertises when powered on/idle; check it's not connected to something else (a phone running TCL Home, the Windows app — single-connection device). Bonded Android devices reconnect silently the moment the soundbar powers on — turn their Bluetooth off while pairing/connecting the server.
 - **Connects but writes fail / no status echoes** → try `BLE_PAIR: "1"`, or pair manually: `bluetoothctl scan on` → `pair XX:XX:...` → retry.
+- **Entity states stay empty after connect** → expected: this firmware NACKs `GetStatus` polls (`01 ff` ack), so states populate only from real command echoes. Run any command once (e.g. move the volume slider in HA) and states flow from then on.
 - **HA shows entities unavailable** → check both availability topics: `tcl_s45h/availability` (bridge container alive) and `tcl_s45h/ble_state` (BLE link). Inspect with `mosquitto_sub -t 'tcl_s45h/#' -v`.
 - **Wrong values after switching from the Windows app** → both use the same topics; make sure only one bridge is running.
+
+## Device quirks (verified on real hardware)
+
+- The soundbar exposes the write/notify characteristic UUIDs under **two** vendor services (`e49a25f8-…` and the documented `0000f500-…`). Only the `0000f500` pair echoes — the bridge resolves that pair explicitly, since bleak refuses ambiguous UUID lookups.
+- `diag_gatt.py`, `diag_echo.py` and `diag_set.py` (in this folder) re-verify the GATT layout, which service pair is live, and the SET/echo path respectively. Run them with the bridge stopped, e.g.:
+  `docker run --rm --privileged -v /var/run/dbus:/var/run/dbus -v ~/tcl-control/bridge/diag_set.py:/diag_set.py tcl-control-bridge:latest python /diag_set.py`

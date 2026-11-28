@@ -150,3 +150,37 @@ Windows PC on. HA there runs as a Docker container, so the bridge runs as a sibl
 - Syntax-checked (`py_compile`) + protocol logic tests pass. **Docker build and real-hardware run
   untested** (no Docker on the dev machine) — first deploy happens on the CasaOS host; the host
   also needs a BT adapter (`bluetoothctl list` proves it) which may mean a USB dongle.
+
+### Deployment on the real CasaOS box (2026-11-28) — WORKING END-TO-END
+
+Deployed via SSH onto the user's server (`ophis@192.168.1.174`, CasaOS, HA container + Mosquitto
+container). The debugging trail, in order:
+
+1. **paho-mqtt v2 callback signatures** — callbacks take `(client, userdata, ...)`; missing
+   `userdata` crashed the client thread on the first CONNACK (no subscribe/discovery/reconnect).
+   `ReasonCode` also doesn't convert via `int()` and lacks `is_success` in the shipped build —
+   unwrap `.value` with a getattr fallback instead.
+2. **MQTT auth** — the broker has `allow_anonymous false`; created a dedicated `tcl-bridge` user
+   via `mosquitto_passwd -b` inside the container + wired credentials into the server's
+   docker-compose.yml (kept out of git deliberately).
+3. **Discovery-session conflicts** — a stale `bluetoothctl scan on` session made StartDiscovery
+   return `InProgress` forever; the scanner now falls back to passive listening (advertisements
+   still reach all subscribers while the adapter scans), and enforces a real per-item deadline
+   (`advertisement_data()` otherwise blocks forever on a quiet radio).
+4. **Root cause of every BLE wedge: a fake "Unbranded CSR clone" USB dongle** — the kernel
+   detects and force-suspends it; it wedged the adapter (`InProgress` to everyone, controller
+   vanishing mid-scan) and dropped connections (`EOFError`). The user switched to the server's
+   **built-in Intel BT** — which was disabled at BIOS level (present on the USB bus but with zero
+   interfaces; fixed by enabling Bluetooth in BIOS and rebooting). All wedging stopped.
+5. **GATT layout**: the soundbar advertises the SAME write/notify characteristic UUIDs under TWO
+   vendor services (`e49a25f8-…` stub and the documented `0000f500-…`). bleak refuses ambiguous
+   UUID lookups → resolve characteristic objects explicitly, first match inside `0000f500`.
+6. **GetStatus polls are NACKed** by this firmware (`01 ff` ack, no status echo) — the Windows
+   app never relied on the poll either. Entity states stay empty until the first real command;
+   a SET (Bass=0) correctly ACKs (`01 aa`) and echoes status (`06 00 86 00 00`).
+7. **End-to-end verified on the live system**: MQTT publish `tcl_s45h/bass/set` = `0` → bridge →
+   GATT write → `ACK 01 aa` → status echo → retained `tcl_s45h/bass/state` = `0`.
+
+Diagnostic scripts in `bridge/` (run with the bridge stopped, single-connection device):
+`diag_gatt.py` (full GATT dump), `diag_echo.py` (which service pair echoes), `diag_set.py`
+(SET/echo path proof).
