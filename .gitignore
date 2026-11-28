@@ -28,3 +28,10 @@ captures/
 windows/**/bin/
 windows/**/obj/
 *.user
+
+# ZCode local workspace data
+.zcode/
+
+# Python
+__pycache__/
+*.pyc

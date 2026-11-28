@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private ulong? _lastAttemptedAddress;
     private DeviceListWindow? _scanDialog;
     private CancellationTokenSource? _autoConnectCts;
+    private TclMqttBridge? _mqtt;
 
     public MainWindow()
     {
@@ -35,9 +36,17 @@ public partial class MainWindow : Window
         BtnReconnect.Content = $"Reconnect: {_settings.Name}";
         InitializeControlsFromSettings();
 
+        TxtMqttHost.Text = _settings.MqttHost;
+        TxtMqttPort.Text = _settings.MqttPort.ToString();
+        TxtMqttUser.Text = _settings.MqttUsername;
+        TxtMqttPass.Password = _settings.MqttPassword;
+        ChkMqttEnable.IsChecked = _settings.MqttEnabled;
+        if (_settings.MqttEnabled) StartMqttBridge();
+
         Closing += (_, _) =>
         {
             _autoConnectCts?.Cancel();
+            _mqtt?.Dispose();
             _ble.Dispose();
         };
 
@@ -158,6 +167,42 @@ public partial class MainWindow : Window
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e) => _ble.RefreshStatus();
 
+    /// <summary>Creates (replacing any previous) MQTT bridge and wires it to the BLE layer.
+    /// Commands from HA flow MQTT bridge → <see cref="_ble.SendCommand"/>; status echoes and
+    /// connection changes flow back the other way.</summary>
+    private void StartMqttBridge()
+    {
+        _mqtt?.Dispose();
+        var bridge = new TclMqttBridge(_settings);
+        bridge.CommandReceived += (attrId, value) => _ble.SendCommand(attrId, value);
+        bridge.StateChanged += s => Dispatcher.Invoke(() => TxtMqttStatus.Text = s);
+        bridge.Log += AppendLog;
+        _mqtt = bridge;
+        bridge.Start();
+        TxtMqttStatus.Text = "starting...";
+    }
+
+    private void BtnMqttApply_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.MqttEnabled = ChkMqttEnable.IsChecked == true;
+        _settings.MqttHost = TxtMqttHost.Text.Trim();
+        _settings.MqttPort = int.TryParse(TxtMqttPort.Text.Trim(), out var port) && port is > 0 and <= 65535 ? port : 1883;
+        _settings.MqttUsername = TxtMqttUser.Text.Trim();
+        _settings.MqttPassword = TxtMqttPass.Password;
+        _settings.Save();
+
+        if (_settings.MqttEnabled && !string.IsNullOrEmpty(_settings.MqttHost))
+        {
+            StartMqttBridge();
+        }
+        else
+        {
+            _mqtt?.Dispose();
+            _mqtt = null;
+            TxtMqttStatus.Text = "disabled";
+        }
+    }
+
     private void BtnVolUp_Click(object sender, RoutedEventArgs e) => _ble.SendCommand(TclProtocol.Attr.Volume, _currentVolume + 1);
 
     private void BtnVolDown_Click(object sender, RoutedEventArgs e) => _ble.SendCommand(TclProtocol.Attr.Volume, _currentVolume - 1);
@@ -220,6 +265,7 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             TxtStatus.Text = connected ? "Connected" : "Not connected";
+            _mqtt?.PublishConnectionState(connected);
             StatusDot.Fill = new SolidColorBrush(connected ? Colors.LimeGreen : Colors.Red);
 
             if (connected && _lastAttemptedAddress is { } address)
@@ -245,6 +291,7 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             AppendLog($"STATUS {TclProtocol.AttrName(status.SetAttrId)} = {status.Value}");
+            _mqtt?.PublishStatus(status);
             switch (status.SetAttrId)
             {
                 case TclProtocol.Attr.Volume:

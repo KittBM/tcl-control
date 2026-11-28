@@ -41,6 +41,34 @@ TclControlWin/
 - Volume, mute, atmos, source, sound mode, bass and treble are all persisted too - the UI starts from the last value the soundbar *confirmed* (via its status echo), not hardcoded defaults, every time the app opens.
 - Unlike the Android app's paired-device picker, this version connects directly by Bluetooth address/advertisement rather than enumerating OS-paired devices — simpler to implement, and works whether or not the PC has bonded with the soundbar at the OS level, as long as the GATT service doesn't require encryption.
 
+## Home Assistant (MQTT bridge)
+
+The app can act as a bridge so **Home Assistant** can control the soundbar with no custom component: it publishes [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) configs and translates MQTT commands into BLE writes (and status echoes back into MQTT states).
+
+### One-time setup
+
+1. **MQTT broker** on the same network. On CasaOS: install **Mosquitto** from the App Store (port 1883) and set a username/password. Home Assistant in a Docker container has no add-on store, so a CasaOS-hosted broker works fine alongside it.
+2. **In Home Assistant**: Settings → Devices & Services → **Add Integration** → **MQTT** → enter the broker IP + credentials.
+3. **In this app**: open the *Home Assistant (MQTT)* section, tick *Enable Home Assistant bridge*, fill in host/port/username/password, click **Apply**.
+
+The device **TCL S45H Soundbar** then appears in HA with these entities:
+
+| Entity | Type | Values |
+|---|---|---|
+| Volume | number | 0 – VolumeMax (default 100) |
+| Bass / Treble | number | −6 … 6 |
+| Mute | switch | ON / OFF |
+| Dolby Atmos / DTS:X | switch | ON / OFF |
+| Source | select | hdmi / optical / aux |
+| Sound Mode | select | music / voice / movie |
+
+### Notes
+
+- **The PC must keep running this app** — it owns the BLE connection; HA commands arrive over MQTT and are forwarded to GATT writes. When the app closes or the BLE link drops, the entities show *unavailable*: every entity uses two availability topics with `availability_mode: all` — `tcl_s45h/availability` (broker LWT → `offline` if the app dies) and `tcl_s45h/ble_state` (BLE link status).
+- Topic layout: state `tcl_s45h/<entity>/state`, command `tcl_s45h/<entity>/set`. Payloads: mute/atmos `ON`/`OFF`, source `hdmi`/`optical`/`aux`, sound mode `music`/`voice`/`movie`; volume/bass/treble plain integers.
+- The device's real volume ceiling was never confirmed (see [PROGRESS.md](../PROGRESS.md)), so `VolumeMax` in `%AppData%\TclControlWin\settings.json` (default 100) is the upper bound advertised to HA — lower it if the soundbar rejects high values.
+- All MQTT settings persist in the same settings.json.
+
 ## Known gaps vs. the Android app
 
 - Auto-connect here works differently from (and doesn't reproduce) the Android version's unreliable `onCreate`-time connect — see Usage above. This side scans for the device by name in the background rather than dialing a fixed address at startup, which sidesteps the address-resolution problem entirely (see next point) instead of racing it.

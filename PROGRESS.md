@@ -94,3 +94,59 @@ Auto-connect investigation paused (see blocker above); started the Windows port 
   - **Fix:** `TclSoundbarBle.ConnectAsync` now always calls the unfiltered `GetGattServicesAsync`/`GetCharacteristicsAsync` and filters by UUID client-side (`.FirstOrDefault(s => s.Uuid == ...)`), instead of using the filtered overloads at all. Confirmed working.
   - Kept the explicit `pairing.IsPaired`/`PairAsync()` check in `ConnectAsync` since it's useful diagnostic info and a real (if not the actual) fix for unpaired devices; harmless once already paired.
 - **Background auto-connect implemented (2026-08-08).** Unlike the Android version's flaky `onCreate`-time connect-to-fixed-address, the Windows app scans by advertised name (`tcl_B14S45H0_CCEC` - see the memory note on the real vs. documented name) in a loop (`TclSoundbarBle.ScanForDeviceNameAsync`, 15s per attempt) and connects to whatever address the scan reports, retrying on disconnect. This avoids the identity-address-resolution problem above entirely rather than needing to solve it. Stops while the user does anything manual (Connect/Reconnect/Scan buttons) and resumes on disconnect.
+
+---
+
+## 5. Home Assistant MQTT bridge (`windows/TclControlWin`, 2026-11-28)
+
+The user's HA runs as a Docker container on CasaOS (no add-on store; passing a Bluetooth adapter +
+dbus into the container is impractical), so the Windows app got an MQTT bridge instead of a HA
+custom component: HA discovers everything via MQTT Discovery, and the app — whose BLE stack is
+hardware-proven — keeps owning the soundbar link.
+
+- `MqttBridge.cs` (`TclMqttBridge`, MQTTnet 4.3.7): publishes HA discovery configs — number
+  volume/bass/treble, switch mute/atmos, select source/sound_mode — under
+  `homeassistant/<component>/tcl_s45h/<object>/config` (retained), subscribes `tcl_s45h/+/set` and
+  maps payloads (`ON`/`OFF`, `hdmi`/`optical`/`aux`, `music`/`voice`/`movie`, ints) back to attr
+  writes, publishes retained states from the status echoes. Simple 5s polling reconnect loop;
+  discovery + retained states re-published on every (re)connect.
+- **Availability** = two topics with `availability_mode: all`: `tcl_s45h/availability` (broker LWT
+  = `offline`; the app also publishes `offline` itself on clean exit, because a clean MQTT
+  disconnect does NOT fire the LWT and would leave a stale retained `online`) and
+  `tcl_s45h/ble_state` (mirrors the BLE connection). HA shows the entities unavailable when either
+  fails.
+- The device's real volume ceiling was never confirmed → new `VolumeMax` setting (default 100)
+  bounds HA's volume number entity; adjustable in settings.json.
+- MQTT settings UI added to MainWindow (enable checkbox, host/port/user/password, Apply) and
+  persisted in settings.json like everything else.
+- Build 0 warn / 0 err. Smoke-tested: app launches and stays responsive with the bridge off, and
+  with the bridge on pointing at an unreachable broker (retry loop keeps running, no crash), then
+  exits cleanly via window close (Dispose publishes `offline` first).
+- **Not yet tested against a real broker + HA** — needs Mosquitto on the CasaOS box and a live
+  soundbar session. Setup steps for that are in `windows/README.md` (Home Assistant section).
+
+---
+
+## 6. Headless bridge container for CasaOS (`bridge/`, 2026-11-28)
+
+Same HA-over-MQTT goal, but the user wants it on the CasaOS server itself instead of keeping the
+Windows PC on. HA there runs as a Docker container, so the bridge runs as a sibling container.
+
+- `bridge/tcl_protocol.py` — 1:1 Python port of `TclProtocol.cs` (frame build, checksum,
+  `parse_status`). Verified against known-good frames: volume 20 → checksum 0x1c, bass −3 →
+  low-byte-signed 0xfd/checksum 0x07, echo parse (2,20)/(4,−3), ack → None.
+- `bridge/main.py` — `TclBridge` (bleak + paho-mqtt): scan-by-name connect loop
+  (`BleakScanner.find_device_by_filter`, same RPA workaround as Windows), command queue consumed
+  in the connected loop (serialized writes), status echoes → retained states, HA discovery
+  payloads **byte-identical to MqttBridge.cs** (same device identifiers `tcl_s45h`, same topics)
+  so HA entities survive switching bridges. Availability = same two topics (`availability` LWT +
+  `ble_state`). Env-var config (`MQTT_HOST`, `TCL_DEVICE_NAME`, `VOLUME_MAX`,
+  `STATUS_REFRESH_SECONDS`, `BLE_PAIR`, …). Periodic GetStatus poll (60s default) keeps HA fresh.
+- `Dockerfile` (python:3.12-slim, bleak + paho-mqtt) + `docker-compose.yml`:
+  `privileged: true` + `/var/run/dbus` mount (BLE goes through the host's BlueZ) and
+  `network_mode: host`. Installable via SSH `docker compose up -d --build` or the CasaOS UI
+  custom-app route (build image first, paste compose without `build:`).
+- Two bridges must never run at once — single BLE connection + identical entity IDs.
+- Syntax-checked (`py_compile`) + protocol logic tests pass. **Docker build and real-hardware run
+  untested** (no Docker on the dev machine) — first deploy happens on the CasaOS host; the host
+  also needs a BT adapter (`bluetoothctl list` proves it) which may mean a USB dongle.

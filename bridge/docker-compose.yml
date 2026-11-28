@@ -1,0 +1,31 @@
+services:
+  tcl-control-bridge:
+    image: tcl-control-bridge:latest
+    build: .
+    container_name: tcl-control-bridge
+    restart: unless-stopped
+    # BLE access goes through the host's BlueZ over the system D-Bus socket, which needs
+    # escalated permissions; network_mode: host lets the container reach the MQTT broker
+    # (and be reached by HA) without port mapping.
+    privileged: true
+    network_mode: host
+    environment:
+      # Advertised BLE name substring of the soundbar (see PROGRESS.md for why scanning by
+      # name instead of a fixed address). Set TCL_DEVICE_ADDRESS to skip scanning entirely.
+      TCL_DEVICE_NAME: "tcl_B14S45H0_CCEC"
+      TCL_DEVICE_ADDRESS: ""
+      # Your MQTT broker — e.g. the CasaOS host IP if you run Mosquitto there.
+      MQTT_HOST: "192.168.1.10"
+      MQTT_PORT: "1883"
+      MQTT_USERNAME: ""
+      MQTT_PASSWORD: ""
+      # HA discovery/state base topic — keep identical to the Windows app if you switch.
+      MQTT_BASE_TOPIC: "tcl_s45h"
+      # Upper bound for HA's volume number entity (device max was never confirmed).
+      VOLUME_MAX: "100"
+      # Poll the soundbar for fresh state every N seconds (0 = only on changes).
+      STATUS_REFRESH_SECONDS: "60"
+      # Set "1" to attempt BlueZ pairing after connecting (only if GATT fails without it).
+      BLE_PAIR: "0"
+    volumes:
+      - /var/run/dbus:/var/run/dbus

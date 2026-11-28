@@ -109,6 +109,23 @@
                 </StackPanel>
             </GroupBox>
 
+            <!-- Home Assistant (MQTT) -->
+            <GroupBox Header="Home Assistant (MQTT)">
+                <StackPanel Margin="6">
+                    <CheckBox x:Name="ChkMqttEnable" Content="Enable Home Assistant bridge" />
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <TextBox x:Name="TxtMqttHost" Width="150" />
+                        <TextBox x:Name="TxtMqttPort" Width="50" Margin="4,0,0,0" />
+                        <TextBox x:Name="TxtMqttUser" Width="100" Margin="4,0,0,0" />
+                        <PasswordBox x:Name="TxtMqttPass" Width="100" Margin="4,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Button x:Name="BtnMqttApply" Content="Apply" Click="BtnMqttApply_Click" />
+                        <TextBlock x:Name="TxtMqttStatus" Text="disabled" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
             <!-- Log -->
             <GroupBox Header="Log">
                 <ListBox x:Name="ListLog" Height="180" Background="#151515" Foreground="#CCCCCC" BorderThickness="0" FontFamily="Consolas" FontSize="11" />

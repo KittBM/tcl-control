@@ -25,6 +25,17 @@ public class AppSettings
     public int Bass { get; set; }
     public int Treble { get; set; }
 
+    // MQTT / Home Assistant bridge (see MqttBridge.cs). VolumeMax is the upper bound advertised to
+    // HA's volume number entity — the device's real maximum was never confirmed (see PROGRESS.md),
+    // so it's kept adjustable: if the soundbar NACKs high values, lower it in settings.json.
+    public bool MqttEnabled { get; set; }
+    public string MqttHost { get; set; } = "";
+    public int MqttPort { get; set; } = 1883;
+    public string MqttUsername { get; set; } = "";
+    public string MqttPassword { get; set; } = "";
+    public string MqttBaseTopic { get; set; } = "tcl_s45h";
+    public int VolumeMax { get; set; } = 100;
+
     private static string FilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TclControlWin", "settings.json");
 

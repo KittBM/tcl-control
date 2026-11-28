@@ -20,6 +20,7 @@ settings.gradle.kts
 gradle.properties
 
 windows/TclControlWin/    # Windows app (C#, WPF, .NET 8) — see windows/README.md
+bridge/                   # Headless MQTT bridge for Home Assistant (Docker/CasaOS) — see bridge/README.md
 ```
 
 ## Requirements
@@ -53,10 +54,16 @@ Full frame format, attribute map, and debugging gotchas (address types, transpor
 
 ## Windows app
 
-A WPF port lives in [windows/](windows/README.md), using the same protocol over WinRT's `Windows.Devices.Bluetooth`. It's untested — written on a machine without the .NET SDK installed, so it hasn't been built yet. See [windows/README.md](windows/README.md) for build steps and known gaps.
+A WPF port lives in [windows/](windows/README.md), using the same protocol over WinRT's `Windows.Devices.Bluetooth`. Working end-to-end against real hardware, including background auto-connect by advertised name. It also includes an **MQTT bridge** so **Home Assistant** can control the soundbar via MQTT Discovery — see [windows/README.md](windows/README.md#home-assistant-mqtt-bridge).
+
+## Home Assistant
+
+Two interchangeable bridges publish the same MQTT Discovery layout, so HA sees one device ("TCL S45H Soundbar") either way — run only one at a time (the soundbar takes a single BLE connection):
+
+- **`bridge/`** — headless Python container for the server that runs CasaOS/HA (no PC needed; the host needs a Bluetooth adapter). Setup: [bridge/README.md](bridge/README.md).
+- **Windows app** — built-in MQTT bridge (see above), for when the PC with the BT radio is always on instead.
 
 ## Roadmap
 
 - Fix unreliable auto-connect on cold launch (Android)
-- Build-verify and test the Windows app on real hardware
 - Power on/off control (not yet reverse-engineered)

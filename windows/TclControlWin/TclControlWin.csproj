@@ -11,4 +11,8 @@
     <AssemblyName>TclControlWin</AssemblyName>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
+  </ItemGroup>
+
 </Project>
