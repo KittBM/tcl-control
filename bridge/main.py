@@ -287,12 +287,22 @@ class TclBridge:
                 log.info("discovery already active (another client scanning) — listening passively")
 
             deadline = asyncio.get_event_loop().time() + BLE_SCAN_TIMEOUT
-            async for device, adv in scanner.advertisement_data():
+            # NOTE: advertisement_data() yields nothing until a packet arrives, so a plain
+            # `async for` would block past the deadline when the air is quiet — bound each
+            # item wait by the remaining time instead.
+            adv_iter = scanner.advertisement_data().__aiter__()
+            while True:
+                remaining = deadline - asyncio.get_event_loop().time()
+                if remaining <= 0:
+                    return None
+                try:
+                    device, adv = await asyncio.wait_for(adv_iter.__anext__(), timeout=remaining)
+                except TimeoutError:
+                    return None
+                except StopAsyncIteration:
+                    return None
                 if needle in (device.name or "").lower() or needle in (adv.local_name or "").lower():
                     return device
-                if asyncio.get_event_loop().time() >= deadline:
-                    return None
-            return None
         finally:
             if started:
                 try:
