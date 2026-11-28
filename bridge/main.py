@@ -30,6 +30,7 @@ from tcl_protocol import (
     ATTR_TREBLE,
     ATTR_VOLUME,
     NOTIFY_CHAR_UUID,
+    SERVICE_UUID,
     WRITE_CHAR_UUID,
     attr_name,
     build_set_command,
@@ -311,9 +312,30 @@ class TclBridge:
                 except Exception:  # noqa: BLE001 - stop is best effort
                     pass
 
-    async def _send(self, client: BleakClient, attr_id: int, value: int):
+    async def _resolve_characteristics(self, client: BleakClient):
+        """The soundbar advertises duplicated characteristic UUIDs — bleak refuses ambiguous
+        UUID lookups ("Multiple Characteristics with this UUID"), so resolve explicit
+        characteristic objects instead: first match inside the first f500 service, mirroring
+        what the Windows/Android apps do with their first-match lookups."""
+        write_char = notify_char = None
+        for service in client.services:
+            if service.uuid.lower() != SERVICE_UUID:
+                continue
+            for characteristic in service.characteristics:
+                uuid = characteristic.uuid.lower()
+                if uuid == WRITE_CHAR_UUID and write_char is None:
+                    write_char = characteristic
+                elif uuid == NOTIFY_CHAR_UUID and notify_char is None:
+                    notify_char = characteristic
+            if write_char is not None and notify_char is not None:
+                break
+        if write_char is None or notify_char is None:
+            raise BleakError(f"write/notify characteristics not found in service {SERVICE_UUID}")
+        return write_char, notify_char
+
+    async def _send(self, client: BleakClient, write_char, attr_id: int, value: int):
         frame = build_set_command(attr_id, value)
-        await client.write_gatt_char(WRITE_CHAR_UUID, frame, response=False)
+        await client.write_gatt_char(write_char, frame, response=False)
         log.info("TX %s=%d  %s", attr_name(attr_id), value, frame.hex(" "))
 
     def _on_notify(self, sender, data: bytearray):
@@ -344,27 +366,28 @@ class TclBridge:
                          getattr(device, "address", device))
                 had_connect_attempt = True
                 async with BleakClient(device) as client:
+                    write_char, notify_char = await self._resolve_characteristics(client)
                     if self.cfg.ble_pair:
                         try:
                             await client.pair()
                             log.info("BLE pairing done")
                         except Exception as pair_error:  # noqa: BLE001 - pairing is best effort
                             log.warning("BLE pairing failed (continuing): %s", pair_error)
-                    await client.start_notify(NOTIFY_CHAR_UUID, self._on_notify)
+                    await client.start_notify(notify_char, self._on_notify)
                     self.publish_ble_state(True)
                     log.info("soundbar connected")
 
-                    await self._send(client, ATTR_GET_STATUS, 0)  # pull current state
+                    await self._send(client, write_char, ATTR_GET_STATUS, 0)  # pull current state
                     last_refresh = asyncio.get_event_loop().time()
                     while client.is_connected and not stop.is_set():
                         try:
                             command = await asyncio.wait_for(self.cmd_queue.get(), timeout=1.0)
-                            await self._send(client, *command)
+                            await self._send(client, write_char, *command)
                         except TimeoutError:
                             pass
                         if refresh > 0 and asyncio.get_event_loop().time() - last_refresh >= refresh:
                             last_refresh = asyncio.get_event_loop().time()
-                            await self._send(client, ATTR_GET_STATUS, 0)
+                            await self._send(client, write_char, ATTR_GET_STATUS, 0)
             except asyncio.CancelledError:
                 raise
             except Exception as error:  # noqa: BLE001 - any BLE failure just retries
