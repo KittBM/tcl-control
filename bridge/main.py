@@ -43,6 +43,7 @@ MODE_OPTIONS = ["music", "voice", "movie"]
 
 BLE_SCAN_TIMEOUT = 15.0
 BLE_RETRY_SECONDS = 5.0
+CONNECT_RETRY_SECONDS = 20.0  # longer backoff after a failed connect — see ble_loop
 MQTT_CONNECT_TIMEOUT = 10.0
 
 
@@ -331,6 +332,7 @@ class TclBridge:
         whole lifetime; BLE state is mirrored to MQTT via publish_ble_state."""
         refresh = self.cfg.status_refresh_seconds
         while not stop.is_set() and not self._stop_requested:
+            had_connect_attempt = False
             try:
                 device = await self._find_device()
                 if device is None:
@@ -340,6 +342,7 @@ class TclBridge:
 
                 log.info("connecting to %s (%s)", getattr(device, "name", None) or self.cfg.device_name,
                          getattr(device, "address", device))
+                had_connect_attempt = True
                 async with BleakClient(device) as client:
                     if self.cfg.ble_pair:
                         try:
@@ -368,7 +371,10 @@ class TclBridge:
                 log.warning("BLE error: %s", describe_error(error))
             if not stop.is_set() and not self._stop_requested:
                 self.publish_ble_state(False)
-                await asyncio.sleep(BLE_RETRY_SECONDS)
+                # Observed on the real device: a failed connect leaves BlueZ unable to start a
+                # fresh discovery for a while (StartDiscovery then fails with InProgress), and
+                # hammering it every 5s just wedges the adapter. Back off harder after connects.
+                await asyncio.sleep(CONNECT_RETRY_SECONDS if had_connect_attempt else BLE_RETRY_SECONDS)
 
     # ---------- lifecycle ----------
 
