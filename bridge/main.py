@@ -129,7 +129,9 @@ class TclBridge:
         return self.cfg.base_topic
 
     def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties):
-        if not reason_code.is_success:
+        # ReasonCode object in paho v2, plain int in v1 — unwrap version-agnostically
+        code = getattr(reason_code, "value", reason_code)
+        if int(code) != 0:
             log.warning("MQTT connect refused: %s", reason_code)
             return
         log.info("MQTT connected to %s:%d", self.cfg.mqtt_host, self.cfg.mqtt_port)
