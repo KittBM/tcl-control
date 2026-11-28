@@ -83,6 +83,13 @@ def clamp(value: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, value))
 
 
+def describe_error(error: BaseException) -> str:
+    """Some BLE exceptions (e.g. bleak's connect TimeoutError) have an empty message —
+    include the type name so the log line stays useful."""
+    message = str(error).strip()
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
 class TclBridge:
     """Owns the MQTT client (paho, background thread) and the BLE connection (bleak, asyncio)."""
 
@@ -121,7 +128,7 @@ class TclBridge:
     def base(self) -> str:
         return self.cfg.base_topic
 
-    def _on_mqtt_connect(self, client, flags, reason_code, properties):
+    def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties):
         if int(reason_code) != 0:
             log.warning("MQTT connect refused: %s", reason_code)
             return
@@ -136,10 +143,10 @@ class TclBridge:
             client.publish(topic, payload, retain=True)
         log.info("MQTT: published discovery + availability")
 
-    def _on_mqtt_disconnect(self, client, flags, reason_code, properties):
+    def _on_mqtt_disconnect(self, client, userdata, flags, reason_code, properties):
         log.warning("MQTT disconnected (%s) — paho will retry", reason_code)
 
-    def _on_mqtt_message(self, client, msg):
+    def _on_mqtt_message(self, client, userdata, msg):
         topic = msg.topic
         if not topic.startswith(self.base + "/") or not topic.endswith("/set"):
             return
@@ -321,7 +328,7 @@ class TclBridge:
             except asyncio.CancelledError:
                 raise
             except Exception as error:  # noqa: BLE001 - any BLE failure just retries
-                log.warning("BLE error: %s", error)
+                log.warning("BLE error: %s", describe_error(error))
             if not stop.is_set() and not self._stop_requested:
                 self.publish_ble_state(False)
                 await asyncio.sleep(BLE_RETRY_SECONDS)
